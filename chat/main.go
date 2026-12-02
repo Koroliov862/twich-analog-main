@@ -28,7 +28,11 @@ var (
 // --- сообщения ---
 
 type Incoming struct {
-	Text string `json:"text"`
+	Text   string `json:"text"`
+	Type   string `json:"type,omitempty"`
+	SDP    string `json:"sdp,omitempty"`
+	Target string `json:"target,omitempty"`
+	Sender string `json:"sender,omitempty"`
 }
 
 type Outgoing struct {
@@ -38,6 +42,9 @@ type Outgoing struct {
 	Email     string    `json:"email,omitempty"`
 	Text      string    `json:"text"`
 	Timestamp time.Time `json:"timestamp"`
+	SDP       any       `json:"sdp,omitempty"`
+	Target    string    `json:"target,omitempty"`
+	Sender string `json:"sender,omitempty"`
 }
 
 // --- клиент ---
@@ -55,7 +62,7 @@ const (
 	writeWait      = 10 * time.Second
 	pongWait       = 60 * time.Second
 	pingPeriod     = (pongWait * 9) / 10
-	maxMessageSize = 4096
+	maxMessageSize = 1048576
 	maxTextRunes   = 500
 	historyLimit   = 100
 )
@@ -89,9 +96,12 @@ func (r *Room) run() {
 				close(c.send)
 			}
 		case m := <-r.broadcast:
-			r.history = append(r.history, m)
-			if len(r.history) > historyLimit {
-				r.history = r.history[len(r.history)-historyLimit:]
+			// Сохраняем в историю только обычные сообщения
+			if !strings.HasPrefix(m.Type, "webrtc-") {
+				r.history = append(r.history, m)
+				if len(r.history) > historyLimit {
+					r.history = r.history[len(r.history)-historyLimit:]
+				}
 			}
 			for c := range r.clients {
 				select {
@@ -156,6 +166,20 @@ func (c *Client) readPump() {
 
 		var in Incoming
 		if err := json.Unmarshal(data, &in); err != nil {
+			continue
+		}
+
+		// Если это сигнализация WebRTC — пересылаем, не сохраняя в историю
+		if strings.HasPrefix(in.Type, "webrtc-") {
+			c.hub.getRoom(c.roomID).broadcast <- Outgoing{
+				Type:   in.Type,
+				Room:   c.roomID,
+				UserID: c.userID,
+				Email:  c.email,
+				SDP:    in.SDP,
+				Target: in.Target,
+				Sender: in.Sender,
+			}
 			continue
 		}
 

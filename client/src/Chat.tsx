@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 
 type ChatMessage = {
-  type: 'message' | 'system'
+  type: string
   room: string
   user_id?: number
   email?: string
@@ -9,16 +9,43 @@ type ChatMessage = {
   timestamp: string
 }
 
-export function Chat({ token, room }: { token: string; room: string }) {
+export function Chat({ ws, room }: { ws: WebSocket | null; room: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [text, setText] = useState('')
   const [connected, setConnected] = useState(false)
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
-  const wsRef = useRef<WebSocket | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
-  // Собираем уникальных пользователей из истории чата
+  useEffect(() => {
+    if (!ws) return
+    setConnected(ws.readyState === WebSocket.OPEN)
+
+    const handleMessage = (event: MessageEvent) => {
+      try {
+        const msg = JSON.parse(event.data)
+        // Нас интересуют только обычные сообщения и системные
+        if (msg.type === 'message' || msg.type === 'system') {
+          setMessages((prev) => [...prev.slice(-200), msg])
+        }
+      } catch {}
+    }
+
+    const handleOpen = () => setConnected(true)
+    const handleClose = () => setConnected(false)
+
+    ws.addEventListener('message', handleMessage)
+    ws.addEventListener('open', handleOpen)
+    ws.addEventListener('close', handleClose)
+
+    return () => {
+      ws.removeEventListener('message', handleMessage)
+      ws.removeEventListener('open', handleOpen)
+      ws.removeEventListener('close', handleClose)
+    }
+  }, [ws])
+
+  // Собираем пользователей для @подсказок
   useEffect(() => {
     const emails = messages
       .filter((m) => m.type === 'message' && m.email)
@@ -26,91 +53,42 @@ export function Chat({ token, room }: { token: string; room: string }) {
     setSuggestions(Array.from(new Set(emails)))
   }, [messages])
 
-  // Управление WebSocket
-  useEffect(() => {
-    // Определяем, где мы находимся: локально или на туннеле
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-    
-    // Если локально - используем ws://127.0.0.1:8001
-    // Если на туннеле - используем wss:// и тот же домен, но порт 8001
-    const host = isLocal 
-      ? '127.0.0.1:8001' 
-      : window.location.host.replace('5173', '8001')
-      
-    const protocol = isLocal ? 'ws://' : 'wss://'
-
-    const url = `${protocol}${host}/ws?room=${encodeURIComponent(room)}&token=${encodeURIComponent(token)}`
-    
-    console.log("Подключаемся к WebSocket:", url) // Для отладки
-
-    const ws = new WebSocket(url)
-    wsRef.current = ws
-
-    ws.onopen = () => setConnected(true)
-    ws.onclose = () => setConnected(false)
-    ws.onerror = () => setConnected(false)
-    ws.onmessage = (e) => {
-      try {
-        const msg: ChatMessage = JSON.parse(e.data)
-        setMessages((prev) => [...prev.slice(-200), msg])
-      } catch {}
-    }
-
-    return () => ws.close()
-  }, [token, room])
-
-  // Обработка ввода: если ввели @, показываем список
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value
     setText(val)
-    // Ищем @ и пробел после него
     const match = val.match(/@(\w*)$/)
-    if (match) {
-      setShowSuggestions(true)
-    } else {
-      setShowSuggestions(false)
-    }
+    setShowSuggestions(!!match)
   }
 
-  // Клик по предложению (автодополнение)
   const selectSuggestion = (email: string) => {
-    // Заменяем @ на @email (и добавляем пробел)
     const newText = text.replace(/@(\w*)$/, `@${email} `)
     setText(newText)
     setShowSuggestions(false)
-    // Фокус обратно в поле ввода
     inputRef.current?.focus()
   }
 
   const send = (e: React.FormEvent) => {
     e.preventDefault()
-    const ws = wsRef.current
     if (!ws || ws.readyState !== WebSocket.OPEN) return
     const t = text.trim()
     if (!t) return
-    ws.send(JSON.stringify({ text: t }))
+    ws.send(JSON.stringify({ type: 'chat', text: t }))
     setText('')
     setShowSuggestions(false)
   }
 
-  // Функция для выделения @username в сообщении
   const renderMessageText = (txt: string) => {
-    // Регулярка для поиска @ и не-пробельных символов (приблизительно)
     const parts = txt.split(/(@[^\s]+)/g)
     return parts.map((part, index) => {
       if (part.startsWith('@')) {
-        return (
-          <span key={index} style={{ color: '#a970ff', fontWeight: 'bold' }}>
-            {part}
-          </span>
-        )
+        return <span key={index} style={{ color: '#a970ff', fontWeight: 'bold' }}>{part}</span>
       }
       return <span key={index}>{part}</span>
     })
   }
 
   return (
-    <div className="chat">
+    <div className="chat" style={{ height: '100%' }}>
       <div className="chat-header">
         Чат «{room}» {connected ? '🟢' : '🔴'}
       </div>
@@ -137,23 +115,10 @@ export function Chat({ token, room }: { token: string; room: string }) {
           maxLength={500}
         />
         <button disabled={!connected}>Отправить</button>
-
-        {/* Выпадающий список предложений */}
         {showSuggestions && suggestions.length > 0 && (
           <ul className="suggestions-list">
             {suggestions.map((email) => (
-              <li
-                key={email}
-                onClick={() => selectSuggestion(email)}
-                style={{
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                  backgroundColor: '#222',
-                  borderBottom: '1px solid #333',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#333')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#222')}
-              >
+              <li key={email} onClick={() => selectSuggestion(email)}>
                 {email}
               </li>
             ))}

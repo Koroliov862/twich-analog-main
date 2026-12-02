@@ -140,7 +140,7 @@ app = FastAPI(title="Authenfication API",version="1.0.0",lifespan=lifespan)
 #открыть все cors
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=".*",
     allow_methods=["*"],
     allow_credentials=False,
     allow_headers=["*"]

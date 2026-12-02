@@ -7,10 +7,31 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Frontend (Node / Vite)
 node_modules
 dist
 dist-ssr
 *.local
+
+# Python / Backend
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.db
+
+# Secrets / Environment variables
+.env
+.env.*
+!.env.example
+
+# Go binaries
+*.exe
+*.dll
+*.so
+*.dylib
 
 # Editor directories and files
 .vscode/*

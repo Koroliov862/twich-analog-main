@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { login,me,register,type User} from './api'
-import { Chat } from './Chat'
+import { LiveRoom } from './LiveRoom'
 import './App.css'
 
 type Mode = "login" | "register"
@@ -20,7 +20,16 @@ function App() {
     if (!token) {setUser(null);return}
     me()
     .then(setUser)
-    .catch(() => {localStorage.removeItem('token');setToken(null);});
+    .catch((err) => {
+        // Если сервер ответил 401 (Unauthorized) - токен протух, разлогиниваем
+        if (err?.response?.status === 401) {
+          localStorage.removeItem('token')
+          setToken(null)
+        } else {
+          // Если это просто сетевая ошибка (CORS, таймаут и т.д.) - не разлогиниваем
+          console.error("Ошибка проверки токена:", err)
+        } 
+    });
   },[token])
 
   const submit = async(e:React.FormEvent) => {
@@ -63,7 +72,7 @@ function App() {
         <p><span>Email:</span> {user.email}</p>
       </div>
       
-      <Chat token={token} room="main" />
+      <LiveRoom token={token} room="main" />
       
       <button className="logout-btn" onClick={logout}>Выйти</button>
     </div>
