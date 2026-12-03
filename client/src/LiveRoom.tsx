@@ -7,48 +7,66 @@ export function LiveRoom({ token, room }: { token: string; room: string }) {
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimeout = useRef<any>(null)
 
-  useEffect(() => {
-    let isClosedManually = false
+    useEffect(() => {
+    let socket: WebSocket | null = null
+    let reconnectTimeout: number | null = null
+    let pingInterval: number | null = null
+    let isMounted = true
 
     const connect = () => {
+      if (!isMounted) return
+      console.log('🔌 Попытка подключения WebSocket...')
+
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
       const host = isLocal ? '127.0.0.1:8001' : window.location.host.replace('5173', '8001')
-      const protocol = isLocal ? 'ws://' : 'wss://'
-      const url = `${protocol}${host}/ws?room=${encodeURIComponent(room)}&token=${encodeURIComponent(token)}`
+      const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://'
+      const wsUrl = `${protocol}${host}/ws?room=${encodeURIComponent(room)}&token=${encodeURIComponent(token)}`
 
-      console.log('🔌 Попытка подключения WebSocket...')
-      const socket = new WebSocket(url)
-      wsRef.current = socket
+      socket = new WebSocket(wsUrl)
 
       socket.onopen = () => {
+        if (!isMounted) return
         console.log('✅ WebSocket connected')
         setWs(socket)
+
+        // Пингуем сервер каждые 20 сек, чтобы Dev Tunnel не закрывал сокет по таймауту
+        pingInterval = window.setInterval(() => {
+          if (socket?.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: 'ping' }))
+          }
+        }, 20000)
       }
 
-      socket.onclose = () => {
-        console.log('❌ WebSocket closed. Переподключение через 3 секунды...')
+      socket.onclose = (e) => {
+        console.log(`❌ WebSocket closed (код: ${e.code}). Переподключение через 3 секунды...`)
+        if (pingInterval) clearInterval(pingInterval)
+        if (!isMounted) return
         setWs(null)
-        if (!isClosedManually) {
-          reconnectTimeout.current = setTimeout(connect, 3000)
-        }
+        reconnectTimeout = window.setTimeout(connect, 3000)
       }
 
-      socket.onerror = (e) => console.error('WebSocket error', e)
+      socket.onerror = (err) => {
+        console.error('WebSocket error:', err)
+      }
     }
 
     connect()
 
     return () => {
-      isClosedManually = true
-      if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current)
-      if (wsRef.current) wsRef.current.close()
+      isMounted = false
+      if (pingInterval) clearInterval(pingInterval)
+      if (reconnectTimeout) clearTimeout(reconnectTimeout)
+      if (socket) {
+        socket.onclose = null // Не запускаем переподключение при штатном закрытии
+        socket.close()
+      }
     }
-  }, [token, room])
+  }, [room, token])
 
   return (
     <div className="live-room-container">
       <div className="stream-area">
-        {ws ? <Stream ws={ws} /> : <div style={{color: 'white', padding: '20px'}}>Подключение к трансляции...</div>}
+        <Stream ws={ws} />
       </div>
       <div className="chat-area">
         {ws ? <Chat ws={ws} room={room} /> : <div style={{color: 'white', padding: '20px'}}>Подключение к чату...</div>}

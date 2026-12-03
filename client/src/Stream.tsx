@@ -1,24 +1,31 @@
 import { useEffect, useRef, useState } from 'react'
+
 const turnUsername = import.meta.env.VITE_TURN_USERNAME
 const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL
 
 const rtcConfig: RTCConfiguration = {
   iceServers: [
-    { urls: 'stun:://google.com' },
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
     ...(turnUsername && turnCredential
       ? [
           {
-            urls: 'turn:openrelay.metered.ca:80',
+            urls: 'turn:global.relay.metered.ca:80',
             username: turnUsername,
             credential: turnCredential,
           },
           {
-            urls: 'turn:openrelay.metered.ca:443',
+            urls: 'turn:global.relay.metered.ca:80?transport=tcp',
             username: turnUsername,
             credential: turnCredential,
           },
           {
-            urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+            urls: 'turn:global.relay.metered.ca:443',
+            username: turnUsername,
+            credential: turnCredential,
+          },
+          {
+            urls: 'turns:global.relay.metered.ca:443?transport=tcp',
             username: turnUsername,
             credential: turnCredential,
           },
@@ -26,6 +33,8 @@ const rtcConfig: RTCConfiguration = {
       : []),
   ],
 }
+
+
 
 const generateId = () => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -56,6 +65,7 @@ export function Stream({ ws }: { ws: WebSocket | null }) {
   const createAndSendOffer = async (viewerId: string) => {
     if (!ws || !localStreamRef.current) return
     
+    console.log('ICE SERVERS:', JSON.stringify(rtcConfig.iceServers))
     const pc = new RTCPeerConnection(rtcConfig)
     peerConnections.current.set(viewerId, pc)
     iceQueues.current.set(viewerId, [])
